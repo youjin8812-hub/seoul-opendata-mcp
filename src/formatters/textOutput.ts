@@ -74,7 +74,7 @@ function recommendationRows(items: Recommendation[]): string[][] {
     cell(r.lastUpdated),
     cell(r.provider),
     cell(r.department),
-    String(r.score),
+    `${r.score}/100`,
   ]);
 }
 
@@ -87,7 +87,7 @@ function recommendationNotes(items: Recommendation[]): string {
       if (r.organization?.label) facts.push(r.organization.label);
       if (r.scoreBreakdown) {
         facts.push(
-          `관련도 ${r.scoreBreakdown.relevanceScore} · 활용도 ${r.scoreBreakdown.qualityScore}`
+          `관련도 ${r.scoreBreakdown.relevanceScore}/70 + 활용도 ${r.scoreBreakdown.qualityScore}/30 = ${r.score}/100`
         );
       }
 
@@ -119,7 +119,7 @@ export function formatRecommendations(output: RecommendOutput): string {
 
   parts.push(
     "> 📋 아래 표를 요약하지 말고 **점수·담당부서·갱신주기 열을 그대로 유지**해 사용자에게 보여주세요. " +
-      "점수는 왜 이 데이터가 추천됐는지 판단하는 핵심 근거입니다."
+      "추천 점수는 질문 관련도 70점과 데이터 활용도 30점을 합산한 100점 만점입니다."
   );
   parts.push(table(RECOMMENDATION_HEADERS, recommendationRows(recommendations)));
   parts.push(recommendationNotes(recommendations));

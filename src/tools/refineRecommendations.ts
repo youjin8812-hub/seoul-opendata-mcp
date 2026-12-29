@@ -3,6 +3,7 @@
  * 토큰·외부 API 호출 절감의 핵심 기능.
  */
 
+import { cycleScore } from "../ranking/scoreDataset.js";
 import type { RefineInput, RefineOutput, Recommendation } from "../types/index.js";
 
 export function refineRecommendations(input: RefineInput): RefineOutput {
@@ -24,13 +25,7 @@ export function refineRecommendations(input: RefineInput): RefineOutput {
   // 실시간 우선 재정렬
   if (realtimePreferred) {
     results = results.slice().sort((a, b) => {
-      const rtScore = (s: string) => {
-        const c = s.toLowerCase();
-        if (c.includes("실시간") || c.includes("매일")) return 2;
-        if (c.includes("주")) return 1;
-        return 0;
-      };
-      const diff = rtScore(b.updateCycle) - rtScore(a.updateCycle);
+      const diff = cycleScore(b.updateCycle) - cycleScore(a.updateCycle);
       if (diff !== 0) return diff;
       return b.score - a.score;
     });

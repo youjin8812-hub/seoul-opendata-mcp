@@ -129,7 +129,7 @@ const DOMAIN_EXPANSIONS: Record<string, string[]> = {
 
 /** 실시간성 관련 키워드 */
 const REALTIME_KEYWORDS = new Set([
-  "실시간", "현재", "즉시", "바로", "라이브", "live", "현황",
+  "실시간", "현재", "즉시", "바로", "라이브", "live",
 ]);
 
 /**
@@ -137,11 +137,11 @@ const REALTIME_KEYWORDS = new Set([
  * 예: "지하철 실시간 열차 위치정보"는 "위치"·"실시간"만으로 도메인 40점을 다 채워,
  * "따릉이 대여소 위치와 실시간 현황" 질의에서 따릉이와 무관한데도 최상위에 올라왔다.
  * 검색 재현율은 유지하되(keywords에는 남김) 점수화에서는 coreKeywords가 아닌
- * expandedKeywords로 취급해 원문 키워드보다 낮은 가중치(title 7·tag 3·body 2)를 준다.
+ * expandedKeywords로 취급해 원문 키워드보다 낮은 가중치를 준다.
  */
 const GENERIC_CORE_TERMS = new Set([
   ...REALTIME_KEYWORDS,
-  "위치", "정보", "상태", "자료", "현행",
+  "위치", "정보", "상태", "자료", "현행", "현황",
 ]);
 
 /** 단어 끝에 붙는 한국어 조사/어미를 제거 */
@@ -157,6 +157,8 @@ const ENDINGS = [
 ];
 
 function stripEndings(token: string): string {
+  // Common nouns ending in a particle-like syllable must stay searchable.
+  if (/^(지도|도로|가로|세로|수도|철도|신호등|경로|진료과|인구밀도|혼잡도|[가-힣]+(?:지도|도로|철도|속도|밀도|강도|농도|빈도|연도))$/.test(token)) return token;
   let result = token;
   for (const ending of ENDINGS) {
     if (result.endsWith(ending) && result.length > ending.length) {
@@ -218,7 +220,9 @@ export function extractKeywords(
   ideaText: string,
   domainHint?: string
 ): ExtractedKeywords {
-  const tokens = tokenize(ideaText);
+  const tokens = tokenize(ideaText.normalize("NFKC")
+    .replace(/(\d+)\s*(킬로미터|km)/gi, "$1km")
+    .replace(/(\d+)\s*(미터|m)/gi, "$1m"));
 
   // 불용어 + 요청 동사류("만들게", "추천해줘") 제거
   const filtered = tokens.filter((t) => !STOP_WORDS.has(t) && !isRequestVerb(t));

@@ -78,7 +78,9 @@ const RefineInputSchema = z.object({
       type: z.enum(["API", "FILE", "UNKNOWN"]),
       updateCycle: z.string(),
       reason: z.string(),
-      score: z.number(),
+      score: z.number().int().min(0).max(100),
+      lastUpdated: z.string().optional(),
+      department: z.string().optional(),
       detailUrl: z.string(),
     })
   ),
@@ -93,10 +95,10 @@ export const TOOL_DEFINITIONS = [
   {
     name: "recommend_seoul_apis_for_idea",
     description:
-      "자연어로 아이디어를 설명하면 서울 열린데이터광장(data.seoul.go.kr) 카탈로그에서 적합한 API 후보를 추천합니다. 키워드 검색·점수화를 자동으로 수행하고 상위 결과를 반환합니다. " +
+      "자연어로 아이디어를 설명하면 서울 열린데이터광장(data.seoul.go.kr) 카탈로그에서 적합한 API 후보를 추천합니다. 질문 관련도 70점과 데이터 활용도 30점을 더해 100점 만점으로 추천합니다. " +
       "추천 품질은 검색 키워드가 카탈로그의 실제 등재명과 얼마나 겹치는지에 좌우되므로, 호출할 때 synonyms에 동의어·유의어를 함께 넘겨주세요. " +
       "특히 '그늘맵'처럼 서버 사전에 없을 법한 신조어·합성어·정책용어가 포함된 아이디어에서 중요합니다. " +
-      "응답은 데이터명·점수·담당부서·갱신주기가 포함된 마크다운 표로 옵니다 — 사용자에게 답할 때 이 표를 요약해서 열을 빼지 말고, 표와 점수 근거를 그대로 옮겨 보여주세요.",
+      "응답은 데이터명·점수·담당부서·갱신주기가 포함된 마크다운 8열 표로 옵니다 — 사용자에게 답할 때 이 표를 요약해서 열을 빼지 말고, 표와 점수 근거를 그대로 옮겨 보여주세요.",
     inputSchema: {
       type: "object",
       properties: {

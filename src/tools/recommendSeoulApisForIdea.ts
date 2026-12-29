@@ -31,7 +31,7 @@ const resultCache = new MemoryCache<RecommendOutput>(5 * 60 * 1000);
 const MAX_SEARCH_QUERIES = 8;
 
 /** 키워드 1개당 가져올 카탈로그 건수 */
-const PER_QUERY_SIZE = 20;
+const PER_QUERY_SIZE = 50;
 
 /** 확장 유사어를 포함한 키워드 총 상한 */
 const MAX_TOTAL_KEYWORDS = 20;
@@ -170,7 +170,10 @@ export async function recommendSeoulApisForIdea(
 
   logger.info("추출된 키워드", { keywords, keywordSources, effectiveRealtime });
 
-  const searchQueries = keywords.slice(0, MAX_SEARCH_QUERIES);
+  // Give both explicit and curated synonyms space even when the catalog returns 8 terms.
+  const searchQueries = [...new Set([
+    ...coreKeywords, ...clientSynonyms.slice(0, 2), ...dictionaryKeywords.slice(0, 2), ...keywords,
+  ])].filter(k => keywords.includes(k)).slice(0, MAX_SEARCH_QUERIES);
   if (searchQueries.length === 0) {
     searchQueries.push(ideaText.slice(0, 20));
   }
@@ -191,7 +194,7 @@ export async function recommendSeoulApisForIdea(
     ),
     // 텍스트에서 감지된 산하기관 필터 검색 추가 (명시적 orgName과 별개로 보조 검색)
     ...detectedOrgs
-      .filter((org) => org !== explicitOrg)
+      .filter(() => !explicitOrg)
       .map((org) =>
         searchSeoulCatalog(
           { keyword: keywords[0] ?? "", orgName: org, start: 1, end: PER_QUERY_SIZE },
