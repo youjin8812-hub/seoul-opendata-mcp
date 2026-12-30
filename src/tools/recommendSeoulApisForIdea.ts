@@ -3,22 +3,16 @@
  * 키워드 추출 → 서울 열린데이터광장 카탈로그(SearchCatalogService) 검색 → 정규화 → 점수화 → 상위 N개 반환.
  */
 
-import type {
-  RecommendInput,
-  RecommendOutput,
-  NormalizedDataset,
-  KeywordSources,
-} from "../types/index.js";
+import type { RecommendInput, RecommendOutput, NormalizedDataset, KeywordSources } from "../types/index.js";
 import { extractKeywords } from "../parsers/extractKeywords.js";
 import { searchSeoulCatalog, getServiceKey } from "../services/seoulCatalogService.js";
 import { normalizeDatasets, deduplicateDatasets } from "../parsers/normalizeDataset.js";
+import { catalogFocus } from "../ranking/catalogFocus.js";
+import { retrievalTerms } from "../ranking/intent.js";
 import { scoreAndRank } from "../ranking/scoreDataset.js";
 import { MemoryCache, normalizeCacheKey, isRealtimeQuery, TTL } from "../cache/memoryCache.js";
 import { matchesDivision } from "../utils/divisionMatch.js";
-import {
-  getCatalogVocabulary,
-  expandWithCatalogVocabulary,
-} from "../vocab/catalogVocabulary.js";
+import { getCatalogVocabulary, expandWithCatalogVocabulary } from "../vocab/catalogVocabulary.js";
 import { logger } from "../utils/logger.js";
 
 const resultCache = new MemoryCache<RecommendOutput>(5 * 60 * 1000);
@@ -57,19 +51,20 @@ function sanitizeSynonyms(input: string[] | undefined): string[] {
  * 색인 구축(전수 조회)이 실패해도 추천은 사전 기반으로 계속되어야 하므로,
  * 오류를 삼키고 빈 배열을 반환한다.
  */
-async function expandFromCatalog(
-  coreKeywords: string[],
-  serviceKey: string
-): Promise<string[]> {
-  if (coreKeywords.length === 0) return [];
+async function expandFromCatalog(coreKeywords: string[], serviceKey: string, concepts: string[]) {
+  const empty = { expansion: [] as string[], focus: [] as ReturnType<typeof catalogFocus> };
+  if (coreKeywords.length === 0) return empty;
   try {
     const vocab = await getCatalogVocabulary(serviceKey);
-    return expandWithCatalogVocabulary(vocab, coreKeywords, MAX_CATALOG_SYNONYMS);
+    return {
+      expansion: expandWithCatalogVocabulary(vocab, coreKeywords, MAX_CATALOG_SYNONYMS),
+      focus: catalogFocus(coreKeywords, concepts, vocab),
+    };
   } catch (err) {
     logger.warn("카탈로그 어휘 확장 실패 — 내장 사전으로 진행", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return [];
+    return empty;
   }
 }
 
@@ -109,9 +104,7 @@ function detectOrganizations(text: string): string[] {
   return [...found];
 }
 
-export async function recommendSeoulApisForIdea(
-  input: RecommendInput
-): Promise<RecommendOutput> {
+export async function recommendSeoulApisForIdea(input: RecommendInput): Promise<RecommendOutput> {
   const {
     ideaText,
     apiOnly = false,
@@ -126,7 +119,7 @@ export async function recommendSeoulApisForIdea(
   const clientSynonyms = sanitizeSynonyms(synonyms);
 
   const cacheKey = normalizeCacheKey(
-    `${ideaText}|${apiOnly}|${realtimePreferred}|${domainHint ?? ""}|${limit}|${orgName ?? ""}|${division ?? ""}|${clientSynonyms.join(",")}`
+    `${ideaText}|${apiOnly}|${realtimePreferred}|${domainHint ?? ""}|${limit}|${orgName ?? ""}|${division ?? ""}|${clientSynonyms.join(",")}`,
   );
 
   const cached = resultCache.get(cacheKey);
@@ -142,12 +135,15 @@ export async function recommendSeoulApisForIdea(
     isRealtimeHinted,
   } = extractKeywords(ideaText, domainHint);
   const effectiveRealtime = realtimePreferred || isRealtimeHinted;
+  const concepts = retrievalTerms(ideaText);
 
   const serviceKey = getServiceKey();
 
   // 2. 유사어 보강 — 카탈로그 실제 등재 어휘로 확장
-  const catalogKeywords = (await expandFromCatalog(coreKeywords, serviceKey)).filter(
-    (k) => !coreKeywords.includes(k) && !clientSynonyms.includes(k)
+  const { expansion, focus } = await expandFromCatalog(coreKeywords, serviceKey, concepts);
+  const focused = focus.map((x) => x.key);
+  const catalogKeywords = [...new Set([...focused, ...expansion])].filter(
+    (k) => !coreKeywords.includes(k) && !clientSynonyms.includes(k),
   );
 
   // 출처별 우선순위: 원문 > 카탈로그 등재명 > 호출자 동의어 > 내장 사전.
@@ -156,24 +152,38 @@ export async function recommendSeoulApisForIdea(
     core: coreKeywords,
     client: clientSynonyms,
     catalog: catalogKeywords,
-    dictionary: dictionaryKeywords.filter(
-      (k) => !catalogKeywords.includes(k) && !clientSynonyms.includes(k)
-    ),
+    dictionary: [...new Set([...concepts, ...dictionaryKeywords])]
+      .filter((k) => !coreKeywords.includes(k))
+      .filter((k) => !catalogKeywords.includes(k) && !clientSynonyms.includes(k)),
   };
 
   const keywords = [
-    ...keywordSources.core,
-    ...keywordSources.catalog,
-    ...keywordSources.client,
-    ...keywordSources.dictionary,
+    ...new Set([
+      ...concepts.slice(0, 4),
+      ...focused,
+      ...keywordSources.core,
+      ...keywordSources.catalog,
+      ...keywordSources.client,
+      ...keywordSources.dictionary,
+    ]),
   ].slice(0, MAX_TOTAL_KEYWORDS);
 
   logger.info("추출된 키워드", { keywords, keywordSources, effectiveRealtime });
 
   // Give both explicit and curated synonyms space even when the catalog returns 8 terms.
-  const searchQueries = [...new Set([
-    ...coreKeywords, ...clientSynonyms.slice(0, 2), ...dictionaryKeywords.slice(0, 2), ...keywords,
-  ])].filter(k => keywords.includes(k)).slice(0, MAX_SEARCH_QUERIES);
+  const searchQueries = [
+    ...new Set([
+      ...concepts.slice(0, 2),
+      ...focused.slice(0, 3),
+      ...clientSynonyms.slice(0, 2),
+      ...coreKeywords,
+      ...concepts,
+      ...dictionaryKeywords.slice(0, 2),
+      ...keywords,
+    ]),
+  ]
+    .filter((k) => keywords.includes(k))
+    .slice(0, MAX_SEARCH_QUERIES);
   if (searchQueries.length === 0) {
     searchQueries.push(ideaText.slice(0, 20));
   }
@@ -187,10 +197,7 @@ export async function recommendSeoulApisForIdea(
   const searches = [
     // 키워드별 서비스명 검색 — orgName이 명시되면 모든 키워드 검색에 함께 적용
     ...searchQueries.map((kw) =>
-      searchSeoulCatalog(
-        { keyword: kw, orgName: explicitOrg, start: 1, end: PER_QUERY_SIZE },
-        serviceKey
-      )
+      searchSeoulCatalog({ keyword: kw, orgName: explicitOrg, start: 1, end: PER_QUERY_SIZE }, serviceKey),
     ),
     // 텍스트에서 감지된 산하기관 필터 검색 추가 (명시적 orgName과 별개로 보조 검색)
     ...detectedOrgs
@@ -198,8 +205,8 @@ export async function recommendSeoulApisForIdea(
       .map((org) =>
         searchSeoulCatalog(
           { keyword: keywords[0] ?? "", orgName: org, start: 1, end: PER_QUERY_SIZE },
-          serviceKey
-        )
+          serviceKey,
+        ),
       ),
   ];
 
@@ -212,7 +219,7 @@ export async function recommendSeoulApisForIdea(
   const rawItems = fetchResults
     .filter(
       (r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof searchSeoulCatalog>>> =>
-        r.status === "fulfilled"
+        r.status === "fulfilled",
     )
     .flatMap((r) => r.value.items);
 
@@ -222,24 +229,26 @@ export async function recommendSeoulApisForIdea(
   if (rawItems.length === 0 && errors.length > 0) {
     const firstError = errors[0] ?? "알 수 없는 오류";
     const isAvailability =
-      firstError.includes("타임아웃") ||
-      firstError.includes("네트워크") ||
-      firstError.includes("HTTP 5");
+      firstError.includes("타임아웃") || firstError.includes("네트워크") || firstError.includes("HTTP 5");
 
     throw new Error(
       isAvailability
         ? `서울 열린데이터광장 API 일시 불가: ${firstError}. 잠시 후 다시 시도해 주세요.`
-        : firstError
+        : firstError,
     );
   }
 
   // 4. 정규화 + 중복 제거(서비스 ID 우선) + 제공 주체 구분 필터
-  const normalized: NormalizedDataset[] = deduplicateDatasets(
-    normalizeDatasets(rawItems)
-  ).filter((d) => matchesDivision(d.division, division));
+  const normalized: NormalizedDataset[] = deduplicateDatasets(normalizeDatasets(rawItems)).filter((d) =>
+    matchesDivision(d.division, division),
+  );
 
   // 5. 점수화 + 정렬 + 상위 N개
   const ranked = scoreAndRank(normalized, {
+    ideaText,
+    domainHint,
+    limit,
+    focus,
     keywords,
     coreKeywords,
     apiOnly,
@@ -252,19 +261,21 @@ export async function recommendSeoulApisForIdea(
     extractedKeywords: keywords,
     keywordSources,
     recommendations: ranked,
+    ...(ranked.some((r) => r.scoreBreakdown?.indicators?.missing.length) && {
+      warning: "조건을 일부만 충족한 후보가 있습니다. 각 항목의 미확인 조건을 함께 확인하세요.",
+    }),
     ...(errors.length > 0 && {
       warning: `일부 키워드 검색 실패: ${errors.join("; ")}`,
     }),
     ...(rawItems.length === 0 &&
       errors.length === 0 && {
-        warning:
-          "일치하는 서울시 데이터셋을 찾지 못했습니다. 다른 표현이나 domainHint를 시도해 보세요.",
+        warning: "일치하는 서울시 데이터셋을 찾지 못했습니다. 다른 표현이나 domainHint를 시도해 보세요.",
       }),
     // 검색 결과는 있었지만 관련도 게이트를 통과한 데이터가 없는 경우 —
     // 형태·최신성만 높은 무관한 데이터를 억지로 추천하지 않고 명시적으로 알린다.
     ...(rawItems.length > 0 &&
       ranked.length === 0 && {
-        warning: `검색된 ${normalized.length}건 중 '${keywords.slice(0, 3).join("', '")}'와(과) 실제로 관련된 데이터가 없었습니다. domainHint로 정책분야를 지정하거나 더 일반적인 용어를 써 보세요.`,
+        warning: `검색 후보 ${normalized.length}건에서 요청 주제와 필수 조건을 확인할 수 없어 추천을 보류합니다. 미확인은 데이터가 없다는 뜻이 아닙니다.`,
       }),
   };
 

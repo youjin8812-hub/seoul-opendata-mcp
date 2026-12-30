@@ -113,6 +113,7 @@ export interface NormalizedDataset {
 // ─── 추천 타입 ────────────────────────────────────────────────────────────────
 
 export interface Recommendation {
+  serviceId?: string;
   title: string;
   provider: string;
   type: DatasetType;
@@ -134,6 +135,11 @@ export interface Recommendation {
 
 /** 관련도·활용도 분리 점수 */
 export interface ScoreBreakdown {
+  indicators?: {
+    meaning: number; purpose: number; granularity: number; policy: number;
+    duplication: number; missing: string[]; confirmed: string[]; evidence: string[];
+    notes: string[];
+  };
   /** Compatibility alias of score in recommendation results. */
   legacyScore: number;
   relevanceScore: number;
@@ -226,6 +232,10 @@ export interface RefineOutput {
 
 /** 스코어링에 사용되는 context */
 export interface ScoreContext {
+  focus?: {key: string; weight: number}[];
+  ideaText?: string;
+  domainHint?: string;
+  limit?: number;
   keywords: string[];
   /**
    * 사용자 입력에 실제로 등장한 키워드(확장 유사어 제외).

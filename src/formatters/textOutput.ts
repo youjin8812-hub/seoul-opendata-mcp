@@ -119,7 +119,7 @@ export function formatRecommendations(output: RecommendOutput): string {
 
   parts.push(
     "> 📋 아래 표를 요약하지 말고 **점수·담당부서·갱신주기 열을 그대로 유지**해 사용자에게 보여주세요. " +
-      "추천 점수는 질문 관련도 70점과 데이터 활용도 30점을 합산한 100점 만점입니다."
+      "추천 점수는 질문 관련도 70점과 데이터 활용도 30점을 합산한 100점 만점입니다. 관련도에는 의미·목적·시공간 조건·정책분야와 유사 자료 감점이 반영됩니다."
   );
   parts.push(table(RECOMMENDATION_HEADERS, recommendationRows(recommendations)));
   parts.push(recommendationNotes(recommendations));
